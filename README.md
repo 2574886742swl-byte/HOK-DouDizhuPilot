@@ -1,10 +1,10 @@
-# GeminiDDiz · 王者荣耀斗地主 AI 控制台
+# HOK-DouDizhuPilot · 王者荣耀斗地主 AI 助手
 
-**GeminiDDiz** 把一张斗地主牌桌截图变成可检查的牌面识别结果和候选出牌建议。它面向 Windows，用 Tkinter 把截图识别、策略选择、训练样本采集和离线评测放在同一个控制台。当前源码版本为 **v65.29**。
+**HOK-DouDizhuPilot** 是面向《王者荣耀》（Honor of Kings，简称 HOK）斗地主玩法的非官方项目，与游戏官方无隶属关系。它把一张斗地主牌桌截图变成可检查的牌面识别结果和候选出牌建议。它面向 Windows，用 Tkinter 把截图识别、策略选择、训练样本采集和离线评测放在同一个控制台。当前源码版本为 **v65.29**。
 
 ## 第一次使用：先跑一张截图
 
-打开 PowerShell，在仓库根目录执行下列命令。需要 Python 3（包含 Tkinter）和一张自己的横屏斗地主截图；这一步不需要手机、ADB 或游戏账号。
+首次下载时，打开[项目仓库](https://github.com/2574886742swl-byte/HOK-DouDizhuPilot)并克隆或下载 ZIP。已有本地副本可直接在其根目录打开 PowerShell。需要 Python 3（包含 Tkinter）和一张自己的横屏斗地主截图；这一步不需要手机、ADB 或游戏账号。
 
 ```powershell
 py -3 -m venv .venv
