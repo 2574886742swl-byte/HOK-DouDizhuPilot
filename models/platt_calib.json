@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "resnet_weight": 0.9,
+  "source": "selfplay_1200games_seed20261204",
+  "params": {
+    "landlord_open": {
+      "a": 7.676819,
+      "b": 0.52685,
+      "train_n": 960,
+      "val_n": 240,
+      "brier_before": 0.22049,
+      "brier_after": 0.17322,
+      "ece_before": 0.19042,
+      "ece_after": 0.09692
+    },
+    "farmer_open": {
+      "a": 3.847946,
+      "b": -0.97117,
+      "train_n": 1920,
+      "val_n": 480,
+      "brier_before": 0.24471,
+      "brier_after": 0.20549,
+      "ece_before": 0.19147,
+      "ece_after": 0.07513
+    },
+    "landlord_play": {
+      "a": 9.738542,
+      "b": 0.342157,
+      "train_n": 9529,
+      "val_n": 2335,
+      "brier_before": 0.20847,
+      "brier_after": 0.1359,
+      "ece_before": 0.25766,
+      "ece_after": 0.0936
+    },
+    "farmer_play": {
+      "a": 8.933572,
+      "b": -0.883057,
+      "train_n": 18653,
+      "val_n": 4557,
+      "brier_before": 0.22111,
+      "brier_after": 0.15287,
+      "ece_before": 0.18904,
+      "ece_after": 0.07661
+    }
+  }
+}

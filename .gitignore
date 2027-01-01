@@ -1,0 +1,35 @@
+# Local device, push destinations, signing material
+**/gui_config.json
+.env
+.env.*
+*.jks
+*.keystore
+*.pem
+*.key
+*.p12
+*.pfx
+*.apk
+# Generated and local-only data
+logs/
+archive/
+adb/
+*.zip
+*.bak
+*.log
+__pycache__/
+*.py[cod]
+*.cache
+.venv/
+venv/
+runs/
+dist/
+build/
+yolo_dataset/images/
+yolo_dataset/preview/
+yolo_dataset/hard_cases/
+yolo_dataset/hard_cases_vis/
+# Loose screenshots / runtime previews
+/*.jpg
+/*.jpeg
+/*.png
+/data/*.csv
