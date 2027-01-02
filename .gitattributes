@@ -1,0 +1,5 @@
+android/**/*.onnx -text -delta
+android/**/*.bin -text -delta
+android/**/*.jar -text
+android/gradlew text eol=lf
+android/gradlew.bat text eol=crlf

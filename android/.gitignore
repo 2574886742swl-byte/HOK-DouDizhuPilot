@@ -1,0 +1,15 @@
+.gradle/
+.kotlin/
+.idea/
+**/build/
+**/release/
+local.properties
+key.properties
+keystore.properties
+signing.properties
+*.jks
+*.keystore
+*.apk
+*.aab
+captures/
+archive/
