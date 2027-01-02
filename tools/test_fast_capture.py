@@ -4,7 +4,7 @@ r"""
 Windows 原生高速抓图 vs ADB 截屏 延迟与像素级对齐自检脚本 (test_fast_capture.py)
 ==============================================================================
 用法（PowerShell）：
-  cd G:\DOUDIZHU\geminiddiz
+  cd <项目目录>
   python tools\test_fast_capture.py --window MuMu --device 127.0.0.1:16384
 """
 
@@ -39,7 +39,7 @@ def _resolve_adb(cli_adb: str | None) -> str:
                     return p
             except Exception:
                 pass
-    for cand in (_ROOT / "adb" / "adb.exe", Path(r"D:\platform-tools-latest-windows\platform-tools\adb.exe")):
+    for cand in (_ROOT / "adb" / "adb.exe",):
         if cand.is_file():
             return str(cand)
     return shutil.which("adb") or "adb"

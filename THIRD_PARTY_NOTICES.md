@@ -30,3 +30,7 @@ AlphaDou 说明其框架基于 DouZero ResNet；[AlphaDou 的 README](https://gi
 Python/Tkinter、NumPy、OpenCV、PyTorch、ONNX、ONNX Runtime、RapidOCR、Android SDK Platform-Tools 等通过外部渠道使用；本仓库没有将这些工具的完整包、安装器、ADB 可执行文件或 DLL 直接再分发。使用和另行打包它们时请遵守对应版本的许可。官方来源：[Python](https://docs.python.org/3/license.html)、[NumPy](https://github.com/numpy/numpy/blob/main/LICENSE.txt)、[OpenCV](https://opencv.org/license/)、[PyTorch](https://github.com/pytorch/pytorch/blob/main/LICENSE)、[ONNX](https://github.com/onnx/onnx/blob/main/LICENSE)、[ONNX Runtime](https://github.com/microsoft/onnxruntime/blob/main/LICENSE)、[RapidOCR](https://github.com/RapidAI/RapidOCR)、[Android Platform-Tools](https://developer.android.com/tools/releases/platform-tools)。
 
 本项目不声称取得游戏官方或其他未明确授权的商标、数据、素材权益；这些权利不因代码许可证而转让。
+
+## Windows v65.32 便携 CPU 版
+
+Windows 第三方运行环境保留各自许可与通知。固定版本、下载和对应源代码见 [运行时通知](packaging/windows/RUNTIME_NOTICES.md)、[依赖锁](packaging/windows/requirements-lock.json)。启动器与构建脚本采用 AGPL-3.0-only，见 [打包文档](packaging/windows/README.md)。本包不附加 CUDA、ADB、独立 Microsoft VC DLL 或未使用的 FFmpeg DLL。原模型再分发不确定性声明保持有效。

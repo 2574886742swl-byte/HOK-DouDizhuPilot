@@ -78,3 +78,7 @@ python tools/export_bid_model_onnx.py --upstream AlphaDou-source --output bid_sl
 1. 向权利人原始下载说明或原始发行包核实 WP/ADP 权重的单独再分发许可；如无法核实，应停止单独随项目发布这些权重，改为从合法上游获取，并处理仍含模型的公开历史。
 2. 对 AlphaDou/ResNet 的原始权重许可和全部相应源码材料、YOLO 的适用相应源码及训练材料继续检查。不能仅凭上游链接、目录哈希相同或项目已采用 AGPL 就保证所有合规义务全部履行。
 3. 项目保留现有功能；本次未删除权重、改写历史、公开私有训练原图或个人配置。公开代码许可不授予第三方素材、商标或数据使用权。
+
+## Windows v65.32 发布补记
+
+Windows 叫牌 ONNX 现采用与 Android 2.5.0 相同的脱敏文件：Git blob 34ffbbad70bb5e31842d50cd5916cff402f413cd，SHA-256 edc58ff4babcb068cf0ca05c65c4254c4b7b5fe796e1d9c0059e836a41ca35bd。仅移除六处调试路径，参数、图和十组推理结果不变；原 GPL-3.0 许可不变。新增 templates/bottom_ranks.npz 包含16项底牌数值特征，不含整屏截图（SHA-256 bbd2bc448102e08cbd859a09ab06bc4a713eeac535bd1c04b6ee7caf081061ca），不改变游戏素材原权利。其余原有模型及1,200份标注不变。

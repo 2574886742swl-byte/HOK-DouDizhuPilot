@@ -10,7 +10,7 @@ r"""
     第二轮（直接内战纯 ResNet）：对比 20:80 / 10:90 直接单挑 纯 ResNet 0:100
 
 用法（PowerShell）：
-  cd G:\DOUDIZHU\geminiddiz
+  cd <项目目录>
   python bench_ensemble.py --models .\models --pairs 500
 """
 

@@ -8,7 +8,7 @@ r"""
   并标出每局“胜率断崖暴跌”的关键转折手，方便精准定位 AI 短板。
 
 用法（PowerShell）：
-  cd G:\DOUDIZHU\geminiddiz
+  cd <项目目录>
   python tools\review_upsets.py --last 10
 """
 

@@ -45,7 +45,7 @@ if os.name == "nt":
         except Exception:
             pass
 
-APP_VERSION = "v65.29"
+APP_VERSION = "v65.32"
 BASE_DIR = Path(__file__).resolve().parent
 CORE_DIR = BASE_DIR / "core"
 TOOLS_DIR = BASE_DIR / "tools"
@@ -66,7 +66,6 @@ STATS_FILE = LOGS_DIR / "match_stats.csv"
 DEFAULT_ADB_CANDIDATES = [
     str(BASE_DIR / "adb" / "adb.exe"),
     str(BASE_DIR / "adb.exe"),
-    r"D:\platform-tools-latest-windows\platform-tools\adb.exe",
     "adb",
 ]
 
@@ -279,7 +278,6 @@ def _send_push_message(push_type: str, target: str, title: str, content: str) ->
 
 HOK_PACKAGE = "com.tencent.tmgp.sgame"
 DEFAULT_MUMU_DIRS = (
-    r"G:\mumu\MuMu Player 12",
     r"C:\Program Files\Netease\MuMu Player 12",
     r"D:\Program Files\Netease\MuMu Player 12",
     r"D:\Netease\MuMu Player 12",

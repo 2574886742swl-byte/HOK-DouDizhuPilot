@@ -11,7 +11,7 @@ r"""
   4. 统计学检验：输出 2-0 / 1-1 / 0-2 复式配对与精确单边二项 p 值，杜绝把随机波动当提升。
 
 用法（PowerShell）：
-  cd G:\DOUDIZHU\geminiddiz
+  cd <项目目录>
   # 严格测「关闭中局深瞻 (0ply) vs 现行完整版 (full)」，默认 100 副 = 200 局
   python tools\bench_lookahead.py --models .\models --hero 0ply --opp full --pairs 100
 """

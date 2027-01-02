@@ -1,0 +1,8 @@
+[
+  "vcruntime140.dll",
+  "vcruntime140_1.dll",
+  "Lib/site-packages/cv2/opencv_videoio_ffmpeg510_64.dll",
+  "Lib/site-packages/ml_dtypes.libs/msvcp140-a4c2229bdc2a2a630acdc095b4d86008.dll",
+  "Lib/site-packages/numpy.libs/msvcp140-a4c2229bdc2a2a630acdc095b4d86008.dll",
+  "Lib/site-packages/onnx.libs/msvcp140-a4c2229bdc2a2a630acdc095b4d86008.dll"
+]

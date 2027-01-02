@@ -11,7 +11,7 @@ r"""
   4. 严格零和计分 + 复式配对检验：地主与两家农民均按 ±2*mult 计分，输出 2-0 / 1-1 / 0-2 副数与单边二项 p 值。
 
 用法（PowerShell）：
-  cd G:\DOUDIZHU\geminiddiz
+  cd <项目目录>
   python tools\bench_belief.py --models .\models --belief models\belief\belief_net_v2.pt --pairs 100
 """
 

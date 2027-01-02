@@ -9,7 +9,7 @@ r"""
   保存为紧凑的 .npz 数据集供 train_belief.py 训练暗牌读心网络。
 
 用法（PowerShell）：
-  cd G:\DOUDIZHU\geminiddiz
+  cd <项目目录>
   # 先跑 300 副快速验证（约 1 分钟）
   python tools\gen_belief_data.py --deals 300 --out data\belief_test.npz
   # 正式造数据（5000 副 ≈ 12万~16万样本，3060 约 18~25 分钟）

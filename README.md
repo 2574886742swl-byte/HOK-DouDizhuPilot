@@ -8,7 +8,7 @@
 
 | 版本 | 运行方式 | 下载与源码 |
 | --- | --- | --- |
-| **Windows v65.29** | Windows 电脑 + MuMu 模拟器 | [下载项目源码 ZIP](https://github.com/2574886742swl-byte/HOK-DouDizhuPilot/archive/refs/heads/main.zip)（暂无 EXE 安装包） |
+| **Windows v65.32** | Windows 电脑 + MuMu 模拟器 | **[下载 Windows CPU 免安装 ZIP](https://github.com/2574886742swl-byte/HOK-DouDizhuPilot/releases/download/windows-v65.32/HOK-DouDizhuPilot-Windows-CPU-v65.32.zip)** · [源码 ZIP](https://github.com/2574886742swl-byte/HOK-DouDizhuPilot/archive/refs/heads/main.zip) |
 | **Android 2.5.0** | Android 8.0+（ARM64 / ARMv7）手机独立运行 | **[下载 Android APK](https://github.com/2574886742swl-byte/HOK-DouDizhuPilot/releases/download/android-v2.5.0/HOK-DouDizhuPilot-Android-2.5.0.apk)** · [源码与构建指南](android/README.md) |
 
 > 本项目与腾讯及王者荣耀官方无隶属关系。项目含可选自动操作功能，建议仅用于受控环境中的学习、算法测试和复盘。正式联机对局中的辅助识别和自动操作可能违反[腾讯游戏许可及服务协议](https://game.qq.com/contract.shtml)，并导致账号处罚。AI 输出不保证胜率。
@@ -28,11 +28,15 @@ Windows 版不是王者荣耀的原生 PC 客户端，而是在电脑上运行�
 ### 环境准备
 
 - Windows 电脑、MuMu 模拟器。
-- Python 3（包含 Tkinter）。已公开的版本是 Python 源码，暂未发布独立 EXE。
+- 免安装 ZIP 自带 Python 3.15.2 CPU 运行环境。系统需已装 [Microsoft Visual C++ x64 运行库](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)，缺失时启动器会提示微软官网下载。只有自行从源码运行时才需单独安装 Python。
 - [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) 提供的 ADB。仓库没有附带 ADB 可执行文件，请从可信来源自行安装。
 - 基础识别依赖 NumPy、OpenCV；深度策略模型需要 PyTorch。YOLO 训练/推理、ONNX 和 OCR 可根据需要安装 Ultralytics、ONNX Runtime、RapidOCR；选择与 Python 版本兼容的依赖。
 
-### 启动控制台
+### 免安装版（推荐）
+
+下载 CPU 免安装 ZIP 并完整解压，双击 **HOK-DouDizhuPilot.exe**。建议直接选择 Auto 或 CPU，不必安装 GPU 组件。GPU 增强由用户主动选择确认后下载约 2.63 GB 的官方 CUDA 扩展。常规 WP 与残局搜索不依赖 CUDA；GPU 可加速神经网络推理、训练和 ADP 前瞻。GPU 增强尚未实机安装测试。请保留 app、runtime、support 目录，此包不是单文件 EXE。MuMu 和官方 ADB 由用户自行准备，控制台配置对应路径。
+
+### 从源码启动（开发者）
 
 解压上方源码 ZIP，在项目根目录打开 PowerShell：
 
@@ -43,6 +47,8 @@ py -3 -m venv .venv
 ```
 
 基础依赖即可启动并进行模板识别测试；使用深度模型和训练功能时，再按上面的依赖说明安装对应库。在控制台的「路径与环境」中设置项目模型、模板及 ADB 路径。通过 MuMu 提供的安卓环境获取画面，不需要自己预先截屏。建议先在受控测试环境确认识别结果。
+
+完整 Windows 打包源码和依赖：[packaging/windows](packaging/windows/README.md)。
 
 ## Android 版使用说明
 
@@ -64,6 +70,7 @@ Android 版（HokDDZHelper Pro）是原生安卓应用，不需要 Windows、MuM
 | `models/`、`templates/` | Windows 模型和视觉模板 |
 | `data/`、`yolo_dataset/` | Windows 数值训练数据与牌面标注 |
 | `android/` | Android 独立工程，包括源码、模型、测试与构建说明 |
+| `packaging/windows/` | Windows 便携启动器、固定依赖、构建和测试脚本 |
 
 ## 进阶：可选的离线识别测试
 

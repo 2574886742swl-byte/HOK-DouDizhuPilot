@@ -7,6 +7,7 @@ r"""
 from __future__ import annotations
 
 import argparse
+import os
 import collections
 import random
 import shutil
@@ -253,7 +254,10 @@ def train_and_export(dataset_dir: Path, model_name: str, epochs: int, imgsz: int
 
     split_train_val(dataset_dir)
     model = YOLO(model_name)
+    mode = os.environ.get("HOK_COMPUTE_MODE", "auto")
+    device_args = {"device": "cpu"} if mode == "cpu" else ({"device": 0} if mode == "gpu" else {})
     results = model.train(
+        **device_args,
         data=str(data_yaml),
         epochs=epochs,
         imgsz=imgsz,

@@ -11,7 +11,7 @@ r"""
        零方差对比 9 组 (call_thresh, grab_thresh) 的综合胜率、叫地主占比与零和净得分。
 
 用法（PowerShell）：
-  cd G:\DOUDIZHU\geminiddiz
+  cd <项目目录>
   python bench_bid.py --models .\models --deals 500
 """
 

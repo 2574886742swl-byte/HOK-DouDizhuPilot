@@ -10,7 +10,7 @@ r"""
   4. 权重元数据自描述：保存 hidden / gru_hidden / num_blocks / dropout，完全向后兼容旧版 v1 权重。
 
 用法（PowerShell）：
-  cd G:\DOUDIZHU\geminiddiz
+  cd <项目目录>
   python tools\train_belief.py --data data\belief_5k.npz --out models\belief\belief_net_v2.pt --epochs 25
 """
 

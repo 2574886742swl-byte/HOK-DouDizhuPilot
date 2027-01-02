@@ -79,7 +79,7 @@ import numpy as np
 # =============================================================================
 
 # 标准斗地主点数顺序（从大到小用于显示，从小到大用于数值比较）
-APP_VERSION = "v65.29"
+APP_VERSION = "v65.32"
 RANK_ORDER = ["3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A", "2", "SJ", "BJ"]
 RANK_TO_VAL = {r: i + 3 for i, r in enumerate(RANK_ORDER)}  # 3..15, SJ=16, BJ=17
 VAL_TO_RANK = {v: r for r, v in RANK_TO_VAL.items()}
@@ -198,6 +198,7 @@ class ADBController:
         self.width: int = 0
         self.height: int = 0
         self._tap_timeout_streak: int = 0
+        self.last_tap_pixel: Optional[Tuple[int, int]] = None
 
     def _base_cmd(self) -> List[str]:
         cmd = [self.adb_path]
@@ -341,6 +342,7 @@ class ADBController:
         """点击指定像素坐标，附加微小随机抖动模拟真人操作。"""
         tx = max(1, min(self.width - 2, x + random.randint(-jitter, jitter)))
         ty = max(1, min(self.height - 2, y + random.randint(-jitter, jitter)))
+        self.last_tap_pixel = (tx, ty)
         try:
             res = subprocess.run(
                 self._base_cmd() + ["shell", "input", "tap", str(tx), str(ty)],
@@ -784,10 +786,12 @@ class GameStateTracker:
         self._turn_hand: Optional[Tuple[str, ...]] = None
         # 本局识别到的地主三张底牌；用于要不起阶段跨帧保留。
         self.landlord_bottom_cards: Tuple[str, ...] = ()
+        self.bid_hand: Tuple[str, ...] = ()
         # 记牌器差值反推补录快照（防对手秒出/特效遮挡导致历史序列漏拍）
         self._last_outside_snap: Optional[Dict[str, int]] = None
         self._last_opp_counts: Optional[Tuple[int, int]] = None
         self._last_played_lens: Tuple[int, int] = (0, 0)
+        self._snap_round = -1
 
     def reset(self, keep_bids: bool = False) -> None:
         self.played_history.clear()
@@ -809,6 +813,7 @@ class GameStateTracker:
         self.no_low_single_cap = [0, 0, 0]
         self.played_high_single = [[], [], []]
         if not keep_bids:
+            self.bid_hand = ()
             self.opp_bid_strength = {"left": 0, "right": 0}
         self.had_played_in_game = False
         self._last_left = ()
@@ -821,6 +826,37 @@ class GameStateTracker:
         self._last_outside_snap = None
         self._last_opp_counts = None
         self._last_played_lens = (0, 0)
+        self._snap_round = -1
+
+    def resolve_bottom(self, role: str, hand: Sequence[str], observed: Sequence[str]) -> List[str]:
+        """同局底牌不变。地主开局优先用包含关系完整的手牌差值，不能跨局取差。"""
+        if role == "landlord" and len(hand) == 20 and len(self.bid_hand) == 17 and not self.had_played_in_game:
+            delta = collections.Counter(hand) - collections.Counter(self.bid_hand)
+            if sum(delta.values()) == 3 and all(n <= self.FULL_DECK.get(k, 0) for k, n in collections.Counter(hand).items()):
+                self.landlord_bottom_cards = tuple(delta.elements())
+                if len(observed) == 3 and collections.Counter(observed) != delta:
+                    print(f"[底牌校验] 识别 {list(observed)}，按本局手牌差值采用 {list(self.landlord_bottom_cards)}")
+        if not self.landlord_bottom_cards and len(observed) == 3:
+            count = collections.Counter(observed)
+            if all(n <= self.FULL_DECK.get(k, 0) for k, n in count.items()):
+                if role != "landlord" or len(hand) != 20 or not (count - collections.Counter(hand)):
+                    self.landlord_bottom_cards = tuple(observed)
+        return list(self.landlord_bottom_cards)
+
+    @classmethod
+    def valid_play(cls, cards: Sequence[str]) -> bool:
+        """空牌区表示过牌。非空牌区必须整手合法，不能丢掉未知点数后记入历史。"""
+        return not cards or (
+            all(n <= cls.FULL_DECK.get(r, 0) for r, n in collections.Counter(cards).items())
+            and classify_move(cards) is not None
+        )
+
+    def round_actions(self, right: Sequence[str], left: Sequence[str]) -> Tuple[Tuple[str, ...], Tuple[str, ...]]:
+        def resolve(side: str, cards: Sequence[str]) -> Tuple[str, ...]:
+            if side in self._recovered:
+                return self._recovered[side]
+            return tuple(cards) if self.valid_play(cards) else ()
+        return resolve("right", right), resolve("left", left)
 
     def update(self, my_hand: Sequence[str], left_played: Sequence[str], right_played: Sequence[str], *, new_turn: bool = False) -> None:
         # 新开一局检测（仅在无 '?' 完整识别为 17/20 张且已打过牌时才重置，避免局内遮挡恢复误清记牌器）
@@ -835,10 +871,10 @@ class GameStateTracker:
                     self.expected_hand = self._turn_hand
                     self.pending_remainder = None
 
-        l_clean = [c for c in left_played if c in RANK_TO_VAL]
-        r_clean = [c for c in right_played if c in RANK_TO_VAL]
-        l_tup = tuple(sorted(l_clean, key=lambda c: RANK_TO_VAL[c]))
-        r_tup = tuple(sorted(r_clean, key=lambda c: RANK_TO_VAL[c]))
+        # 空闲帧和要不起也会进入此处。无效观测保留该侧之前的去重状态。
+        r_clean, l_clean = self.round_actions(right_played, left_played)
+        l_tup = tuple(sorted(l_clean, key=RANK_TO_VAL.__getitem__)) if self.valid_play(left_played) else None
+        r_tup = tuple(sorted(r_clean, key=RANK_TO_VAL.__getitem__)) if self.valid_play(right_played) else None
 
         def _is_superset(old_t: Tuple[str, ...], new_t: Tuple[str, ...]) -> bool:
             if not old_t or len(new_t) <= len(old_t):
@@ -854,7 +890,7 @@ class GameStateTracker:
 
         # 自己行动后的残影仍属上轮。空帧、明确换牌或下一次己方回合才能开启新记录。
         for side, now, old in (("left", l_tup, self._last_left), ("right", r_tup, self._last_right)):
-            if side not in self._pending_seats:
+            if now is None or side not in self._pending_seats:
                 continue
             if new_turn or not now or now != old:
                 self._pending_seats.discard(side)
@@ -885,7 +921,7 @@ class GameStateTracker:
                 if mv_l and mv_l.move_type in ("bomb", "rocket"):
                     self.bomb_num += 1
                 self._last_left = l_tup
-        elif not l_tup:
+        elif l_tup == ():
             self._last_left = ()
 
         if r_tup and r_tup != self._last_right:
@@ -909,7 +945,7 @@ class GameStateTracker:
                 if mv_r and mv_r.move_type in ("bomb", "rocket"):
                     self.bomb_num += 1
                 self._last_right = r_tup
-        elif not r_tup:
+        elif r_tup == ():
             self._last_right = ()
 
     def record_my_play(self, cards: Sequence[str]) -> None:
@@ -939,8 +975,7 @@ class GameStateTracker:
         构造严格按 3 人固定槽位对齐的最近 15 步动作序列（每 3 步固定为 [我方, 右侧, 左侧]，不出填 ()）。
         确保最后 2 槽永远严格对应 [本轮右侧动作, 本轮左侧动作]，绝不因某家「不出」导致槽位错位！
         """
-        r_now = tuple(c for c in cur_right_cards if c in DOUZERO_COL_INDEX)
-        l_now = tuple(c for c in cur_left_cards if c in DOUZERO_COL_INDEX)
+        r_now, l_now = self.round_actions(cur_right_cards, cur_left_cards)
         flat: List[Tuple[str, ...]] = []
         for my_m, r_m, l_m in self.round_history[-4:]:
             flat.extend([my_m, r_m, l_m])
@@ -1011,7 +1046,8 @@ class GameStateTracker:
         if not cur_outside or cur_left_n <= 0 or cur_right_n <= 0:
             return None
         backfilled: Optional[Tuple[str, Tuple[str, ...]]] = None
-        if self._last_outside_snap is not None and self._last_opp_counts is not None:
+        if (self._last_outside_snap is not None and self._last_opp_counts is not None
+                and len(self.round_history) == self._snap_round + 1):
             prev_out = self._last_outside_snap
             prev_l_n, prev_r_n = self._last_opp_counts
             prev_l_len, prev_r_len = self._last_played_lens
@@ -1034,24 +1070,27 @@ class GameStateTracker:
                             missing.extend([r] * delta_cnt[r])
                     miss_l_n = (prev_l_n - cur_left_n) - len(obs_l)
                     miss_r_n = (prev_r_n - cur_right_n) - len(obs_r)
-                    if missing:
-                        mv_m = classify_move(missing)
-                        if miss_l_n == len(missing) and miss_r_n == 0:
-                            self.left_played_all.extend(missing)
+                    if missing and ((miss_l_n == len(missing) and miss_r_n == 0)
+                                    or (miss_r_n == len(missing) and miss_l_n == 0)):
+                        side = "left" if miss_l_n else "right"
+                        observed = obs_l if miss_l_n else obs_r
+                        full = tuple(sorted(observed + missing, key=RANK_TO_VAL.__getitem__))
+                        if self.valid_play(full):
+                            # 局部漏牌要拼回整手，但累计计数只能增加缺失部分。
+                            old = classify_move(observed)
+                            move = classify_move(full)
+                            bombs = ("bomb", "rocket")
+                            self.bomb_num += int(move.move_type in bombs) - int(old is not None and old.move_type in bombs)
+                            if side == "left":
+                                self.left_played_all.extend(missing)
+                                self._last_left = full
+                            else:
+                                self.right_played_all.extend(missing)
+                                self._last_right = full
                             self.played_counts.update(missing)
-                            if mv_m is not None:
-                                if mv_m.move_type in ("bomb", "rocket"):
-                                    self.bomb_num += 1
-                                self._recovered["left"] = tuple(missing)
-                            backfilled = ("left", tuple(missing))
-                        elif miss_r_n == len(missing) and miss_l_n == 0:
-                            self.right_played_all.extend(missing)
-                            self.played_counts.update(missing)
-                            if mv_m is not None:
-                                if mv_m.move_type in ("bomb", "rocket"):
-                                    self.bomb_num += 1
-                                self._recovered["right"] = tuple(missing)
-                            backfilled = ("right", tuple(missing))
+                            self._recovered[side] = full
+                            backfilled = (side, full)
+        self._snap_round = len(self.round_history)
         self._last_outside_snap = {r: int(cur_outside.get(r, 0)) for r in RANK_ORDER}
         self._last_opp_counts = (int(cur_left_n), int(cur_right_n))
         self._last_played_lens = (len(self.left_played_all), len(self.right_played_all))
@@ -1059,8 +1098,7 @@ class GameStateTracker:
 
     def build_resnet_actions(self, right: Sequence[str], left: Sequence[str], role: str) -> List[Tuple[str, ...]]:
         """按实际出牌顺序返回截至本次决策的历史，包括过牌。重复识别不写入历史。"""
-        r = tuple(c for c in right if c in DOUZERO_COL_INDEX) or self._recovered.get("right", ())
-        l = tuple(c for c in left if c in DOUZERO_COL_INDEX) or self._recovered.get("left", ())
+        r, l = self.round_actions(right, left)
         tail = [r, l]
         if not self.had_played_in_game:
             if not r and not l:
@@ -1070,8 +1108,7 @@ class GameStateTracker:
         return (self.action_seq_32 + tail)[-32:]
 
     def commit_round(self, cur_right_cards: Sequence[str], cur_left_cards: Sequence[str], role: str = "") -> None:
-        r_now = tuple(c for c in cur_right_cards if c in DOUZERO_COL_INDEX)
-        l_now = tuple(c for c in cur_left_cards if c in DOUZERO_COL_INDEX)
+        r_now, l_now = self.round_actions(cur_right_cards, cur_left_cards)
         if role in ("landlord", "landlord_down", "landlord_up"):
             my_idx = {"landlord": 0, "landlord_down": 1, "landlord_up": 2}[role]
             right_idx, left_idx = (my_idx + 1) % 3, (my_idx + 2) % 3
@@ -1174,10 +1211,21 @@ class ScreenRecognizer:
 
     def __init__(self, templates_dir: Optional[str] = None, use_ocr: bool = False, yolo_model_path: Optional[str] = None):
         self.templates: Dict[str, List[np.ndarray]] = collections.defaultdict(list)
+        self._bottom_templates = []
+        path = (Path(templates_dir) if templates_dir else Path(__file__).resolve().parent.parent / "templates") / "bottom_ranks.npz"
+        if path.is_file():
+            try:
+                with np.load(path, allow_pickle=False) as data:
+                    ranks, features = data["ranks"].tolist(), data["features"]
+                    if features.shape == (len(ranks), 19, 18) and set(ranks) == set(RANK_ORDER[:13]) | {"joker"}:
+                        self._bottom_templates = list(zip(ranks, features.astype(np.float32)))
+            except (OSError, KeyError, ValueError) as exc:
+                print(f"[警告] 底牌小字模板不可用，回退通用识别：{exc}")
         if templates_dir and os.path.isdir(templates_dir):
             self._load_templates(templates_dir)
 
         self.yolo_model = None
+        self._yolo_model_path = yolo_model_path
         self._yolo_cache_key: Optional[Tuple[int, float]] = None
         self._yolo_cache_ref: Any = None
         self._yolo_cache_boxes: List[Tuple[str, float, float, Tuple[int, int, int, int], float]] = []
@@ -1208,7 +1256,9 @@ class ScreenRecognizer:
         if self._yolo_cache_key == cache_key and self._yolo_cache_ref is img:
             return self._yolo_cache_boxes
         h, w = img.shape[:2]
-        res = self.yolo_model.predict(img, imgsz=640, conf=conf, iou=0.45, verbose=False)
+        mode = os.environ.get("HOK_COMPUTE_MODE", "auto")
+        device_args = {"device": "cpu"} if mode == "cpu" or (self._yolo_model_path and str(self._yolo_model_path).lower().endswith(".onnx")) else ({"device": 0} if mode == "gpu" else {})
+        res = self.yolo_model.predict(img, imgsz=640, conf=conf, iou=0.45, verbose=False, **device_args)
         raw: List[Tuple[str, float, float, Tuple[int, int, int, int], float]] = []
         if res and res[0].boxes is not None and len(res[0].boxes) > 0:
             boxes = res[0].boxes
@@ -1309,6 +1359,17 @@ class ScreenRecognizer:
 
         # 仅在 5 个条件全部满足时，才确认为自由领出
         if center_yellow > 0.55 and right_yellow <= 0.10 and white_pass <= 0.15:
+            # 炸弹动画也能同时点亮闹钟和出牌区域。检查白色钟面、按钮两翼和深色文字。
+            button, _, _ = _crop_norm(img, LAYOUT.btn_play_lead_roi)
+            bh, bw = button.shape[:2]
+            if bh < 5 or bw < 8 or np.mean(clock_crop.min(axis=2) > 190) < 0.08:
+                return False, False
+            hsv = cv2.cvtColor(button, cv2.COLOR_BGR2HSV)
+            mask = cv2.inRange(hsv, (15, 95, 170), (36, 255, 255))
+            text = hsv[int(bh*.15):int(bh*.85), int(bw*.28):int(bw*.72), 2]
+            wings = min(np.mean(mask[:, :bw//4] > 0), np.mean(mask[:, -bw//4:] > 0))
+            if wings < 0.40 or np.mean(text < 140) < 0.055:
+                return False, False
             return True, False
         return False, False
 
@@ -1432,7 +1493,11 @@ class ScreenRecognizer:
         hsv_nb = cv2.cvtColor(nobid_crop, cv2.COLOR_BGR2HSV)
         # 右侧「不叫/不抢」按钮主体为高亮度白/浅蓝
         bright_r = float(np.count_nonzero(cv2.inRange(hsv_nb, np.array([0, 0, 210]), np.array([180, 90, 255])))) / max(1, nobid_crop.shape[0] * nobid_crop.shape[1])
-        return yellow_r > 0.45 and bright_r > 0.40
+        if yellow_r <= 0.45 or bright_r <= 0.40:
+            return False
+        # 开场动画和选区页也有黄白色块。叫抢时记牌器可能尚未显示，但下方有整排手牌。
+        cards, _, _ = _crop_norm(img, (.21, .85, .79, .93))
+        return bool(cards.size and np.mean(cards.min(axis=2) > 170) > .40)
 
     def detect_opponent_bids(self, img: np.ndarray) -> Tuple[Optional[str], Optional[str]]:
         """
@@ -1488,7 +1553,7 @@ class ScreenRecognizer:
         tc = self.recognize_top_counter(img)
         if tc is not None and sum(tc.values()) < 34:
             return False
-        # 1b. 手牌张数硬防线：加倍阶段己方手牌必为 17 或 20 张（留 1 张遮挡容差 >= 16），杜绝局中记牌器被遮挡时误触发加倍！
+        # 快速排除明显的局中画面。按钮命中后由主循环按身份严格检查手牌，空手牌需留图。
         hand_cards = self.recognize_hand(img)
         if 0 < len(hand_cards) < 16:
             return False
@@ -1624,6 +1689,10 @@ class ScreenRecognizer:
                 return cx, cy, score
         return None
 
+    @staticmethod
+    def looks_like_login_background(img: np.ndarray) -> bool:
+        return bool(np.mean((img[:, :, 0] > 235) & (img[:, :, 1] > 235) & (img[:, :, 2] > 235)) >= .72)
+
     def detect_non_game_nav(self, img: np.ndarray, in_table: bool = False) -> Optional[Tuple[str, float, float, str]]:
         """
         非对局场景全自动导航状态机（按安全优先级检测）：
@@ -1636,9 +1705,16 @@ class ScreenRecognizer:
         返回 (action_id, cx_norm, cy_norm, desc) 或 None。
         """
         h, w = img.shape[:2]
-        white_r = float(((img[:, :, 0] > 235) & (img[:, :, 1] > 235) & (img[:, :, 2] > 235)).mean())
-        if white_r >= 0.72:
-            return ("qq_qr_login", 0.0, 0.0, "QQ 扫码授权登录页")
+        if self.looks_like_login_background(img):
+            # 启动白屏不代表登录失效。只定位二维码，不读取二维码内容。
+            if np.mean(img[:, :, 1] < 100) >= .003:
+                try:
+                    found, corners = cv2.QRCodeDetector().detect(img)
+                    if found and cv2.contourArea(corners) >= (.12 * min(h, w)) ** 2:
+                        return ("qq_qr_login", 0.0, 0.0, "QQ 扫码授权登录页")
+                except cv2.error:
+                    pass
+            return None
 
         hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
 
@@ -1969,6 +2045,27 @@ class ScreenRecognizer:
                 break
         return cards
 
+    @staticmethod
+    def _centered_bottom(img: np.ndarray) -> bool:
+        h, w = img.shape[:2]
+        center = img[int(.016*h):int(.083*h), int(.470*w):int(.530*w)]
+        return bool(center.size and np.mean(center.min(axis=2) > 175) > .48)
+
+    @staticmethod
+    def has_table_strip(img: np.ndarray) -> bool:
+        """尾手确认前检查官方记牌器底色，避免把全屏动画当成手牌。"""
+        h, w = img.shape[:2]
+        band = img[int(.052*h):int(.082*h), int(.35*w):int(.725*w)]
+        if band.size and np.mean(band.min(axis=2) > 150) >= .55:
+            return True
+        # 无记牌器的牌桌，底牌位于正中间，左右两侧保留蓝色底框。
+        if not ScreenRecognizer._centered_bottom(img):
+            return False
+        edges = img[int(.016*h):int(.083*h), int(.463*w):int(.537*w)]
+        pad = max(1, int(.004*w))
+        return bool(np.mean(edges[:, :pad].min(axis=2) < 140) > .65
+                    and np.mean(edges[:, -pad:].min(axis=2) < 140) > .65)
+
     def recognize_top_counter(self, img: np.ndarray) -> Optional[Dict[str, int]]:
         """
         直接读取屏幕顶部官方 15 格记牌器（大王..3 各自在外剩余张数 0~4）。
@@ -2019,6 +2116,28 @@ class ScreenRecognizer:
     def recognize_landlord_bottom_cards(self, img: np.ndarray) -> List[str]:
         """精准识别左上角 3 张地主明底牌（3 个固定槽位 + 放宽小字红黑墨水阈值 + 竖排大小王检测）。"""
         h, w = img.shape[:2]
+        if self._bottom_templates and 2.10 <= w / h <= 2.30:
+            # 仅缩放顶部条。小字与手牌的字体不同，槽位内滑动匹配，容许 3~4 像素偏移。
+            strip = cv2.resize(img[:max(1, round(h * 46 / 460))], (1024, 46), interpolation=cv2.INTER_AREA)
+            values = []
+            normal = np.mean(strip[7:39, 281:339].min(axis=2) > 175) > .43
+            centers = (290, 309, 328) if normal else (490, 509, 528)
+            for cx in centers:
+                patch = strip[4:30, cx-13:cx+13, 1]
+                ink = (245.0 - patch.astype(np.float32)).clip(0, 220)
+                scores = {}
+                for name, tpl in self._bottom_templates:
+                    sc = float(cv2.matchTemplate(ink, tpl, cv2.TM_CCOEFF_NORMED).max())
+                    scores[name] = max(sc, scores.get(name, -1.0))
+                first, second = sorted(scores, key=scores.get, reverse=True)[:2]
+                if scores[first] < 0.74 or scores[first] - scores[second] < 0.05:
+                    return []
+                if first == "joker":
+                    color = strip[7:39, cx-9:cx+9].astype(np.int16)
+                    red = (color[:, :, 2] - color[:, :, 0] > 55) & (color[:, :, 1] < 180)
+                    first = "BJ" if np.count_nonzero(red) > 10 else "SJ"
+                values.append(first)
+            return values
         y1, y2 = int(0.015 * h), int(0.084 * h)
         sh = max(4, y2 - y1)
         top_h = max(6, int(sh * 0.56))
@@ -2341,6 +2460,28 @@ class ScreenRecognizer:
                 # 先按行(第1行/第2行)再按从左到右排序
                 dets.sort(key=lambda d: (0 if d[2] < (0.27 if is_left else 0.295) else 1, d[1]))
                 y_ranks = _fix_yolo_joker(dets)
+                if len(dets) >= 7 and (len(dets) >= 8 or max(d[2] for d in dets) - min(d[2] for d in dets) > .033):
+                    # 放大局部重新检测，保留整帧缓存。只接受有两排实框的完整合法牌型。
+                    ih, iw = img.shape[:2]
+                    x0, x1 = (round(iw*.059), round(iw*.498)) if is_left else (round(iw*.45), round(iw*.96))
+                    y0, y1 = round(ih*.098), round(ih*.457)
+                    old_cache = (self._yolo_cache_key, self._yolo_cache_ref, self._yolo_cache_boxes)
+                    try:
+                        zoom = self._yolo_detect_all(img[y0:y1, x0:x1], conf=.38)
+                    finally:
+                        self._yolo_cache_key, self._yolo_cache_ref, self._yolo_cache_boxes = old_cache
+                    rows = [[], []]
+                    for rank, zx, zy, _, score in zoom:
+                        cx, cy = (x0 + zx*(x1-x0))/iw, (y0 + zy*(y1-y0))/ih
+                        if x_min <= cx <= x_max and y_min <= cy <= y_max:
+                            rows[int(cy >= (.27 if is_left else .295))].append((cx, rank, score))
+                    if len(rows[0]) == 8 and rows[1] and len(rows[1]) <= 8:
+                        ordered = sorted(rows[0]) + sorted(rows[1])
+                        ranks = [item[1] for item in ordered]
+                        if (len(ranks) >= len(dets) and min(item[2] for item in ordered) >= .5
+                                and sum(c in set(y_ranks) for c in ranks) >= len(ranks)-2
+                                and GameStateTracker.valid_play(ranks)):
+                            return ranks
                 if classify_move(y_ranks) is not None:
                     return y_ranks
                 # 若偶发折行/小号牌漏 1 张导致非合法牌型，先回退低置信度 0.14 复检找回漏框
@@ -2736,16 +2877,18 @@ def find_guaranteed_win_move(
         (outside_counts.get("SJ", 0) >= 1 and outside_counts.get("BJ", 0) >= 1)
         or any(outside_counts.get(r, 0) >= 4 for r in RANK_ORDER[:13])
     )
-    memo: Dict[Tuple[str, ...], Optional[Move]] = {}
+    memo: Dict[Tuple[Tuple[str, ...], int], Optional[Move]] = {}
 
-    def _solve_free(h_tuple: Tuple[str, ...]) -> Optional[Move]:
-        if h_tuple in memo:
-            return memo[h_tuple]
+    def _solve_free(h_tuple: Tuple[str, ...], enemy_floor: int) -> Optional[Move]:
+        # 同一手余牌可由抢权或过桥到达，两条路径的敌方余牌下限不同。
+        key = (h_tuple, enemy_floor)
+        if key in memo:
+            return memo[key]
         if not h_tuple:
             return None
         whole = classify_move(h_tuple)
         if whole is not None and whole.move_type != "pass":
-            memo[h_tuple] = whole
+            memo[key] = whole
             return whole
 
         moves = generate_legal_moves(h_tuple, None)
@@ -2758,12 +2901,12 @@ def find_guaranteed_win_move(
         # 分支 A：先出全场绝对最大牌 M，持续掌控领出权
         for m in unbeat:
             rem = tuple(sorted(_remove_cards(h_tuple, m.cards), key=lambda c: RANK_TO_VAL[c]))
-            if _solve_free(rem) is not None:
-                memo[h_tuple] = m
+            if _solve_free(rem, enemy_floor) is not None:
+                memo[key] = m
                 return m
 
         # 分支 B：安全过桥（无外部炸弹/王炸 + 敌方无法靠压 M 直接走完 + 手里有同型绝杀回收牌 C）
-        if not has_out_bomb and unbeat and enemy_min_cards > 1:
+        if not has_out_bomb and unbeat and enemy_floor > 1:
             unbeat_by_sig: Dict[Tuple[str, int], List[Move]] = {}
             for c in unbeat:
                 if c.move_type in ("single", "pair", "triple"):
@@ -2772,7 +2915,7 @@ def find_guaranteed_win_move(
                 for m in moves:
                     if m.move_type not in ("single", "pair", "triple"):
                         continue
-                    if len(m.cards) >= enemy_min_cards:
+                    if len(m.cards) >= enemy_floor:
                         continue
                     cands_c = unbeat_by_sig.get((m.move_type, m.length))
                     if not cands_c or is_unbeatable_move(m, outside_counts):
@@ -2788,16 +2931,17 @@ def find_guaranteed_win_move(
                         rem_c = _remove_cards(rem_after_m, c.cards)
                         if len(rem_c) == len(rem_after_m) - len(c.cards):
                             rem_t = tuple(sorted(rem_c, key=lambda x: RANK_TO_VAL[x]))
-                            if _solve_free(rem_t) is not None:
-                                memo[h_tuple] = m
+                            # 在我方收回牌权前，每家最多跟一次同型牌。按最少余牌防下一轮被走完。
+                            if _solve_free(rem_t, enemy_floor - len(m.cards)) is not None:
+                                memo[key] = m
                                 return m
 
-        memo[h_tuple] = None
+        memo[key] = None
         return None
 
     h_sorted = tuple(sorted(hand, key=lambda c: RANK_TO_VAL[c]))
     if rival is None or rival.move_type == "pass":
-        return _solve_free(h_sorted)
+        return _solve_free(h_sorted, enemy_min_cards)
 
     legal = generate_legal_moves(h_sorted, rival)
     for m in legal:
@@ -2808,7 +2952,7 @@ def find_guaranteed_win_move(
         unbeat_follow.sort(key=lambda m: (1 if m.move_type in ("bomb", "rocket") else 0, len(m.cards)), reverse=True)
     for m in unbeat_follow:
         rem = tuple(sorted(_remove_cards(h_sorted, m.cards), key=lambda c: RANK_TO_VAL[c]))
-        if _solve_free(rem) is not None:
+        if _solve_free(rem, enemy_min_cards) is not None:
             return m
     return None
 
@@ -5305,6 +5449,92 @@ class HealthKickGuard:
         return None
 
 
+class NavigationLog:
+    """导航命令日志和异常现场。ADB 成功仅表示命令发出，页面是否变化由后续帧判断。"""
+
+    def __init__(self, root: Path, adb: ADBController):
+        self.directory = root / "logs"
+        self.adb = adb
+        self.after_id: Optional[str] = None
+        self.last_click: Optional[Dict] = None
+        self.failed_action = ""
+        self.failures = 0
+
+    def _write(self, **event) -> None:
+        try:
+            self.directory.mkdir(parents=True, exist_ok=True)
+            with (self.directory / "navigation.jsonl").open("a", encoding="utf-8") as fp:
+                event.update(version=APP_VERSION, timestamp=time.strftime("%Y-%m-%d %H:%M:%S"))
+                fp.write(json.dumps(event, ensure_ascii=False) + "\n")
+        except (OSError, TypeError, ValueError) as exc:
+            print(f"[警告] 导航记录写入失败 {exc}", file=sys.stderr)
+
+    def tap(self, action: str, x: float, y: float, desc: str, jitter: int = 3,
+            roi: Optional[Tuple[float, float, float, float]] = None) -> bool:
+        start = time.perf_counter()
+        error = None
+        self.adb.last_tap_pixel = None
+        try:
+            if roi is None:
+                ok = bool(self.adb.tap_norm(x, y, jitter=jitter))
+            else:
+                ok = bool(self.adb.tap_roi_center(roi))
+        except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
+            ok = False
+            error = type(exc).__name__
+        elapsed_ms = round((time.perf_counter() - start) * 1000, 1)
+        if ok or action != self.failed_action:
+            self.failures = 0
+        if not ok:
+            self.failed_action = action
+            self.failures += 1
+        pixel = self.adb.last_tap_pixel
+        self.last_click = dict(action=action, target=[round(x, 5), round(y, 5)], pixel=pixel,
+                               adb_ok=ok, time=time.strftime("%Y-%m-%d %H:%M:%S"))
+        self._write(event="tap", **self.last_click, description=desc, elapsed_ms=elapsed_ms,
+                    error=error, failures=self.failures)
+        result = "已发送" if ok else f"失败，连续 {self.failures} 次"
+        print(f"[{time.strftime('%H:%M:%S')}] [自动导航] {desc} | 目标=({x:.4f},{y:.4f}) "
+              f"像素={pixel} ADB={result} 耗时={elapsed_ms:.1f}ms")
+        return ok
+
+    def incident(self, reason: str, frame: np.ndarray, source: str, *, follow_up: bool = True) -> None:
+        ident = f"nav_{time.time_ns()}_{reason}"
+        self.after_id = ident if follow_up else None
+        self._save(ident, "before", frame, source)
+
+    def follow_up(self, frame: np.ndarray, source: str) -> None:
+        if self.after_id is not None:
+            ident, self.after_id = self.after_id, None
+            self._save(ident, "after", frame, source)
+
+    def _save(self, ident: str, phase: str, frame: np.ndarray, source: str) -> None:
+        info = dict(event="incident", incident=ident, phase=phase, source=source, last_click=self.last_click)
+        try:
+            # 只检测几何图形，不解码。疑似扫码页不写入长期留档。
+            if ScreenRecognizer.looks_like_login_background(frame) or cv2.QRCodeDetector().detect(frame)[0]:
+                self._write(**info, image=None, skipped="possible_login")
+                print("[卡死现场] 疑似登录画面，已跳过截图")
+                return
+            folder = self.directory / "stalls"
+            folder.mkdir(parents=True, exist_ok=True)
+            target = folder / f"{ident}_{phase}.jpg"
+            ok, data = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 90])
+            if not ok:
+                raise ValueError("JPEG 编码失败")
+            target.write_bytes(data.tobytes())
+            self._write(**info, image=f"stalls/{target.name}")
+            print(f"[卡死现场] {target}")
+            # 仅轮转本程序生成的截图，最多 60 张。
+            saved = sorted(p for p in folder.glob("nav_" + "[0-9]" * 19 + "_*.jpg")
+                           if p.name.endswith(("_before.jpg", "_after.jpg")))
+            for old in saved[:-60]:
+                old.unlink()
+        except (OSError, ValueError, cv2.error) as exc:
+            print(f"[警告] 卡死现场保存失败 {exc}", file=sys.stderr)
+            self._write(**info, error=type(exc).__name__)
+
+
 class AutoPlayBot:
     """整合 ADB 采集、画面识别、最高胜率推理与自动点击出牌。"""
 
@@ -5348,6 +5578,8 @@ class AutoPlayBot:
         self.last_outside: Dict[str, int] = {}
         self.last_counter_source: str = "自算"
         self.last_hand_error: Optional[str] = None
+        self._final_deferred = False
+        self._unresolved_counts = (None, None)
         self._post_raw: Optional[np.ndarray] = None
         self._post_scaled: Optional[np.ndarray] = None
         self.last_decision_ms: Dict[str, float] = {}
@@ -5370,6 +5602,11 @@ class AutoPlayBot:
     ) -> Tuple[bool, List[DetectedCard], Optional[Move], List[Tuple[Move, float, str]]]:
         """对单帧画面执行完整识别与最高胜率决策。"""
         self.last_decision_ms = times = {}
+        self.last_rival_source = ""
+        self.last_counter_source = "本帧未读"
+        self.last_outside = {}
+        self.last_bottom_cards = []
+        self._unresolved_counts = (None, None)
         visual_start = time.perf_counter()
         # 3K/2K 高分辨率画面先缩放至宽 1024 再做视觉识别（像素量减少约 9 倍，识别精度不变）
         if img.shape[1] > 1080:
@@ -5399,24 +5636,35 @@ class AutoPlayBot:
         left_cards = self.recognizer.recognize_played_area(img, LAYOUT.left_play_rank_roi)
         right_cards = self.recognizer.recognize_played_area(img, LAYOUT.right_play_rank_roi)
         times["vision"] += (time.perf_counter() - visual_start) * 1000.0
-        self.tracker.update(hand_ranks, left_cards, right_cards, new_turn=can_play)
 
         rival_move: Optional[Move] = None
         rival_unresolved = False
         if manual_rival is not None:
             rival_move = classify_move(manual_rival)
+        elif can_play and not can_pass and (left_cards or right_cards):
+            # 自由领出须桌面已清空；即使按钮误判，仍不能对着对手的炸弹出单张。
+            rival_unresolved = True
         elif can_pass:
             # 只要有「不出」按钮，或桌面上左右对手出牌区仍有牌，都强制按跟牌处理，绝不当成自由领出
             rival_raw = left_cards if left_cards else right_cards
             if rival_raw and all(c in RANK_TO_VAL for c in rival_raw):
                 rival_move = classify_move(rival_raw)
-            if rival_move is None:
+            if rival_move is None or not all(self.tracker.valid_play(c) for c in (left_cards, right_cards)):
                 rival_unresolved = True
 
         if rival_unresolved:
+            # 仅供诊断，不能用失败帧推进记牌或改变上次可信张数。
+            self._unresolved_counts = self.recognizer.recognize_opponent_card_counts(
+                img, total_outside=sum(top_counter.values()) if top_counter is not None else None
+            )
+            if top_counter is not None:
+                self.last_outside = top_counter
+                self.last_counter_source = "顶部记牌器"
             raw_hint = f"左={left_cards} 右={right_cards}"
             ranked_moves = [(Move("pass", (), 0, 0), 0.5, f"跟牌状态但对手牌型未完整识别({raw_hint})，禁止乱出")]
             return can_play, detected_cards, Move("unknown", (), 0, 0), ranked_moves
+
+        self.tracker.update(hand_ranks, left_cards, right_cards, new_turn=can_play)
 
         # 优先直读屏幕顶部官方记牌器，不可见时自动回退到自算记牌器
         if top_counter is not None:
@@ -5427,7 +5675,9 @@ class AutoPlayBot:
             self.last_counter_source = "自算"
         self.last_outside = outside
         visual_start = time.perf_counter()
-        self.last_bottom_cards = self.recognizer.recognize_landlord_bottom_cards(img)
+        self.last_bottom_cards = self.tracker.resolve_bottom(
+            role, hand_ranks, self.recognizer.recognize_landlord_bottom_cards(img)
+        )
 
         # 优先直读屏幕左右对手蓝框里的精确剩余张数（并结合顶部记牌器总数交叉校验），读不到时再回退估算
         total_out = sum(outside.values()) if top_counter is not None else None
@@ -5447,6 +5697,10 @@ class AutoPlayBot:
             if _bf is not None:
                 _side_cn = "左家" if _bf[0] == "left" else "右家"
                 print(f"[记牌器差值补录] 补回漏拍的{_side_cn}出牌：{''.join(_bf[1])}")
+
+        right_cards, left_cards = self.tracker.round_actions(right_cards, left_cards)
+        if manual_rival is None and can_pass and (left_cards or right_cards):
+            rival_move = classify_move(left_cards or right_cards)
 
         # 判断当前要压的牌来自左家还是右家，以及对方的身份（方便终端核对是否误判）
         rival_from_left = bool(left_cards)
@@ -5604,16 +5858,21 @@ class AutoPlayBot:
 
     def _verify_remaining(self, frame: np.ndarray, expected: Sequence[str]) -> bool:
         """最多复读两帧，容忍出牌动画。只复读，不补点。"""
+        self._final_deferred = False
         target = collections.Counter(expected)
         for attempt in range(3):
             if attempt:
                 time.sleep(0.20)
                 frame = self._capture_after_tap()
             self.recognizer.clear_yolo_cache()
+            if not target and self.recognizer.has_table_strip(frame) is False:
+                # 无牌桌时不识别角色衣物，也不把空检测或胜负当成出牌回执。
+                if attempt < 2:
+                    continue
+                self._final_deferred = True
+                return False
             observed = tuple(c.rank for c in self.recognizer.recognize_hand(frame))
             if collections.Counter(observed) == target:
-                return True
-            if not target and self.recognizer.detect_settlement_action(frame) is not None:
                 return True
         reason = f"应剩[{' '.join(expected)}]，复检[{' '.join(observed)}]"
         if self.yolo_labeler is not None:
@@ -6213,6 +6472,37 @@ class AutoPlayBot:
         print("按 Ctrl+C 停止运行。\n")
 
         last_phase = "idle"
+        opening_failures = 0
+        bad_opening = None
+
+        def opening_ok(stage: str, ranks: Sequence[str], expected: int, raw: np.ndarray) -> bool:
+            nonlocal bad_opening
+            err = self._validate_hand_physics(tuple(ranks), None, 0)
+            if not err and len(ranks) != expected:
+                err = f"应有{expected}张，识别{len(ranks)}张"
+            if not err:
+                bad_opening = None
+                return True
+            if bad_opening != stage:
+                reason = f"{stage}手牌异常，{err}"
+                print(f"[校验拦截] {reason}，不点击，等待复检")
+                if self.yolo_labeler is not None:
+                    self.yolo_labeler.dump_hard(raw, reason)
+                bad_opening = stage
+            return False
+
+        def tap_opening(roi: Tuple[float, float, float, float], action: str) -> bool:
+            # 返回是否结束该阶段的尝试。每次失败后必须重新取图、识别阶段及手牌。
+            nonlocal opening_failures
+            if self.adb.tap_roi_center(roi):
+                print(f"  >>> 自动点击：{action}\n")
+                return True
+            opening_failures += 1
+            stop = opening_failures >= 3
+            hint = "停止本阶段点击" if stop else "等待下一帧复检"
+            print(f"[警告] {action}点击失败 ({opening_failures}/3)，{hint}")
+            return stop
+
         turn_handled = False
         occlusion_retries = 0
         turn_settled = False
@@ -6248,7 +6538,37 @@ class AutoPlayBot:
         last_qr_seen_t: float = 0.0
         idle_restart_count: int = 0
         _root_dir = Path(__file__).resolve().parent.parent if Path(__file__).resolve().parent.name == "core" else Path(__file__).resolve().parent
-        _preview_path = _root_dir / "logs" / "latest_frame.jpg" 
+        pending_final = None
+
+        navigation = NavigationLog(_root_dir, self.adb)
+
+        def write_review(name: str, entry: Dict) -> None:
+            try:
+                target = _root_dir / "logs" / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with target.open("a", encoding="utf-8") as fp:
+                    fp.write(json.dumps(dict(entry, version=APP_VERSION, timestamp=time.strftime("%Y-%m-%d %H:%M:%S")),
+                                        ensure_ascii=False) + "\n")
+                print(f"[复盘] 已记录到 {name}")
+            except (OSError, ValueError, TypeError) as exc:
+                print(f"[警告] 复盘写入失败 {name} {exc}", file=sys.stderr)
+
+        def archive_unsettled(reason: str) -> None:
+            nonlocal pending_final, cur_game_role, cur_bid_score, cur_game_bombs, cur_game_my_bombs, cur_game_endgame
+            if not stat_logged_for_game and (cur_game_trace or pending_final or self.tracker.had_played_in_game):
+                write_review("unsettled_games.jsonl", dict(
+                    result=None, reason=reason, role=cur_game_role, bid_score=cur_bid_score,
+                    turns=cur_game_trace, pending_final=pending_final,
+                    actions=self.tracker.action_seq_32, bombs=max(cur_game_bombs, self.tracker.bomb_num),
+                    my_bombs=cur_game_my_bombs, endgame=cur_game_endgame))
+                print(f"[未结算] {reason}，已确认 {len(cur_game_trace)} 手，未计入胜负")
+            pending_final = None
+            cur_game_trace.clear()
+            cur_game_role, cur_bid_score = "unknown", None
+            cur_game_bombs = cur_game_my_bombs = 0
+            cur_game_endgame = False
+
+        _preview_path = _root_dir / "logs" / "latest_frame.jpg"
         _cfg_path = (Path(__file__).resolve().parent / "gui_config.json") if (Path(__file__).resolve().parent / "gui_config.json").is_file() else (Path(__file__).resolve().parent.parent / "gui_config.json")
         _cfg_mtime = _cfg_path.stat().st_mtime if _cfg_path.is_file() else 0.0
 
@@ -6315,6 +6635,7 @@ class AutoPlayBot:
                     if img.shape[1] > 1080:
                         scale = 1024.0 / img.shape[1]
                         small = cv2.resize(img, (1024, int(img.shape[0] * scale)), interpolation=cv2.INTER_AREA)
+                    navigation.follow_up(img, cap_source)
                     self.recognizer.clear_yolo_cache()
                     if (t1 - last_vram_clean_t) >= 600.0:
                         last_vram_clean_t = t1
@@ -6328,7 +6649,7 @@ class AutoPlayBot:
                     _hg_to_msg = health_guard.check_timeout(t1)
                     if _hg_to_msg:
                         print(f"[{time.strftime('%H:%M:%S')}] {_hg_to_msg}")
-                    if health_guard.is_parked():
+                    if health_guard.is_parked() or (last_qr_seen_t > 0 and t1 - last_qr_seen_t < 3.0):
                         freeze_wd_state["last_change_t"] = t1
                         freeze_wd_state["alerted"] = False
                         freeze_wd_state["alert_count"] = 0
@@ -6345,12 +6666,13 @@ class AutoPlayBot:
                     ):
                         last_game_activity_t = t1
                         idle_restart_count += 1
+                        navigation.incident("idle", img, cap_source)
                         print(
                             f"[{time.strftime('%H:%M:%S')}] [非对局空转自愈] 已连续 25 分钟未进入任何对局"
                             f"（疑似卡在动态公告/异常界面），正在重连 ADB 并重启王者荣耀恢复挂机 (第{idle_restart_count}次)..."
                         )
+                        archive_unsettled("重启或健康保护")
                         self.tracker.reset()
-                        cur_game_role = "unknown"
                         in_bidding_window = False
                         pending_settle_label = None
                         pending_nav_id = None
@@ -6366,6 +6688,8 @@ class AutoPlayBot:
                             print(f"[{time.strftime('%H:%M:%S')}] [看门狗自愈-失败] 连续 {idle_restart_count} 次非对局空转重启王者仍未进局，请求升级重启模拟器")
                             idle_restart_count = 0
                         time.sleep(5.0)
+                        freeze_wd_state.clear()
+                        continue
 
                     try:
                         _wd_msg = self._check_freeze_watchdog(
@@ -6378,18 +6702,21 @@ class AutoPlayBot:
                             print(f"[{time.strftime('%H:%M:%S')}] {_wd_msg}")
                             _wd_cnt = int(freeze_wd_state.get("alert_count", 0))
                             _last_rec = int(freeze_wd_state.get("last_recover_count", 0))
+                            if _wd_cnt > 0:
+                                navigation.incident(f"freeze{_wd_cnt}", img, cap_source)
                             if self.auto_click and self.auto_continue and (not _stop_requested) and _wd_cnt > 0 and _wd_cnt != _last_rec:
                                 freeze_wd_state["last_recover_count"] = _wd_cnt
                                 if _wd_cnt == 1:
                                     print(f"[{time.strftime('%H:%M:%S')}] [看门狗自愈-轻度] 尝试轻点顶部安全区并发送返回键唤醒画面...")
-                                    self.adb.tap_norm(0.50, 0.04, jitter=4)
+                                    navigation.tap("wake", .50, .04, "轻触顶部唤醒画面", jitter=4)
                                     time.sleep(0.4)
                                     self.adb.send_keyevent(4)
                                     time.sleep(1.5)
+                                    continue
                                 elif _wd_cnt % 2 == 0:
                                     print(f"[{time.strftime('%H:%M:%S')}] [看门狗自愈-重度] 持续静止已达第 {_wd_cnt} 次告警，正在重连 ADB 并重启王者荣耀恢复挂机...")
+                                    archive_unsettled("重启或健康保护")
                                     self.tracker.reset()
-                                    cur_game_role = "unknown"
                                     in_bidding_window = False
                                     pending_settle_label = None
                                     pending_nav_id = None
@@ -6402,6 +6729,7 @@ class AutoPlayBot:
                                     else:
                                         print(f"[{time.strftime('%H:%M:%S')}] [看门狗自愈-失败] 重拉王者荣耀失败，请检查模拟器状态")
                                     time.sleep(5.0)
+                                    continue
                         if (t1 - last_preview_save_t) >= 0.6 or (_wd_msg is not None):
                             last_preview_save_t = t1
                             _preview_path.parent.mkdir(parents=True, exist_ok=True)
@@ -6415,16 +6743,24 @@ class AutoPlayBot:
 
                     # 先检测是否处于「叫地主 / 抢地主」阶段（新开一局，强制清空上一局的历史记牌与炸弹计数！）
                     if self.recognizer.is_bidding_turn(small):
+                        is_grab = (self.recognizer.detect_bid_type(small) == "grab")
+                        cur_bp = "bid_grab" if is_grab else "bid_call"
+                        if last_phase != cur_bp or not turn_handled:
+                            detected_cards = self.recognizer.recognize_hand(small)
+                            hand_ranks = [c.rank for c in detected_cards]
+                            if not opening_ok("抢地主" if is_grab else "叫地主", hand_ranks, 17, img):
+                                time.sleep(max(0.25, interval))
+                                continue
                         last_game_activity_t = time.perf_counter()
                         idle_restart_count = 0
-                        lobby_breaker_count = 0
+                        lobby_breaker_count = lobby_match_streak = swap_streak = 0
+                        pending_nav_id = None
                         was_in_bidding = in_bidding_window
                         in_bidding_window = True
                         bidding_window_ts = time.perf_counter()
                         stat_logged_for_game = False
-                        is_grab = (self.recognizer.detect_bid_type(small) == "grab")
-                        cur_bp = "bid_grab" if is_grab else "bid_call"
                         if last_phase != cur_bp:
+                            opening_failures = 0
                             last_phase, turn_handled, occlusion_retries, turn_settled = cur_bp, False, 0, False
                         if not turn_handled:
                             is_new_bid = (not was_in_bidding) or self.tracker.had_played_in_game
@@ -6432,19 +6768,13 @@ class AutoPlayBot:
                                 _hg_st = health_guard.on_game_started()
                                 if _hg_st:
                                     print(f"[{time.strftime('%H:%M:%S')}] {_hg_st}")
-                                cur_game_role = "unknown"
-                                cur_bid_score = None
-                                cur_game_bombs = 0
-                                cur_game_my_bombs = 0
-                                cur_game_endgame = False
-                                cur_game_trace.clear()
+                                archive_unsettled("已验证新一局叫抢手牌")
                                 recog_fail_streak = 0
                             self.tracker.reset(keep_bids=(not is_new_bid))
+                            self.tracker.bid_hand = tuple(hand_ranks)
                             lb, rb = self.recognizer.detect_opponent_bids(small)
                             if self.tracker.record_opponent_bids(lb, rb):
                                 print(f"[{time.strftime('%H:%M:%S')}] [叫牌推断] 记录对手表态: 左={self.tracker.opp_bid_strength['left']} 右={self.tracker.opp_bid_strength['right']}")
-                            detected_cards = self.recognizer.recognize_hand(small)
-                            hand_ranks = [c.rank for c in detected_cards if c.rank != "?"]
                             dz_bid = (
                                 self.douzero_engine.evaluate_bid_mc(hand_ranks, num_samples=50, call_thresh=self.bid_call_th, grab_thresh=self.bid_grab_th, is_grab=is_grab)
                                 if (self.douzero_engine is not None and self.douzero_engine.available)
@@ -6471,8 +6801,9 @@ class AutoPlayBot:
                             print(f"  >>> 建议：{bid_action}（估计地主胜率 {bid_wp*100:4.1f}% | {bid_reason}）")
                             if self.auto_click and self.allow_bid:
                                 target_roi = LAYOUT.btn_bid_roi if bid_action in ("叫地主", "抢地主") else LAYOUT.btn_no_bid_roi
-                                self.adb.tap_roi_center(target_roi)
-                                print(f"  >>> 自动点击：{bid_action}\n")
+                                if not tap_opening(target_roi, bid_action):
+                                    time.sleep(max(0.45, interval))
+                                    continue
                             elif not self.allow_bid:
                                 print("  >>> [已关闭自动叫地主] 请手动选择\n")
                             else:
@@ -6495,24 +6826,30 @@ class AutoPlayBot:
 
                     # 检测「加倍 / 不加倍」阶段（确保本局历史记牌干净，且已出过牌的局中绝不误触发）
                     if (not self.tracker.had_played_in_game) and self.recognizer.is_double_turn(small):
+                        if last_phase != "double" or not turn_handled:
+                            detected_cards = self.recognizer.recognize_hand(small)
+                            hand_ranks = [c.rank for c in detected_cards]
+                            role = self.recognizer.detect_role(small)
+                            if not opening_ok("加倍", hand_ranks, 20 if role == "landlord" else 17, img):
+                                time.sleep(max(0.25, interval))
+                                continue
                         last_game_activity_t = time.perf_counter()
                         idle_restart_count = 0
-                        lobby_breaker_count = 0
+                        lobby_breaker_count = lobby_match_streak = swap_streak = 0
+                        pending_nav_id = None
                         _hg_st = health_guard.on_game_started()
                         if _hg_st:
                             print(f"[{time.strftime('%H:%M:%S')}] {_hg_st}")
                         in_bidding_window = False
                         stat_logged_for_game = False
                         if last_phase != "double":
+                            opening_failures = 0
                             last_phase, turn_handled, occlusion_retries, turn_settled = "double", False, 0, False
                         if not turn_handled:
                             self.tracker.reset(keep_bids=True)
-                            detected_cards = self.recognizer.recognize_hand(small)
-                            hand_ranks = [c.rank for c in detected_cards if c.rank != "?"]
-                            role = self.recognizer.detect_role(small)
                             if role in ("landlord", "landlord_up", "landlord_down"):
                                 cur_game_role = role
-                            btm = self.recognizer.recognize_landlord_bottom_cards(small)
+                            btm = self.tracker.resolve_bottom(role, hand_ranks, self.recognizer.recognize_landlord_bottom_cards(small))
                             top_c = self.recognizer.recognize_top_counter(small)
                             out_c = top_c if top_c is not None else self.tracker.remaining_outside(hand_ranks)
                             dz_dbl = (
@@ -6528,19 +6865,22 @@ class AutoPlayBot:
                             print(f"  >>> 建议：{dbl_action}（估计胜率 {dbl_wp*100:4.1f}% | {dbl_reason}）")
                             if self.auto_click:
                                 target_roi = LAYOUT.btn_bid_roi if dbl_action == "加倍" else LAYOUT.btn_no_bid_roi
-                                self.adb.tap_roi_center(target_roi)
-                                print(f"  >>> 自动点击：{dbl_action}\n")
+                                if not tap_opening(target_roi, dbl_action):
+                                    time.sleep(max(0.45, interval))
+                                    continue
                             else:
                                 print("  >>> [试跑模式] 仅推荐，未自动点击\n")
                             turn_handled = True
                         time.sleep(interval)
                         continue
 
+                    bad_opening = None
                     # 检测「要不起」单按钮界面：先等动画落定并确认完整录完对手牌型/炸弹，再点击要不起
                     if self.recognizer.is_pass_only_turn(small):
                         last_game_activity_t = time.perf_counter()
                         idle_restart_count = 0
-                        lobby_breaker_count = 0
+                        lobby_breaker_count = lobby_match_streak = swap_streak = 0
+                        pending_nav_id = None
                         if last_phase != "pass_only":
                             last_phase, turn_handled, occlusion_retries, turn_settled = "pass_only", False, 0, False
                         if not turn_handled:
@@ -6564,9 +6904,7 @@ class AutoPlayBot:
                                 print(f"[{time.strftime('%H:%M:%S')}] 要不起·等待气泡/特效散去录牌 ({occlusion_retries}/10)...")
                                 time.sleep(0.45)
                                 continue
-                            btm = self.recognizer.recognize_landlord_bottom_cards(small)
-                            if len(self.tracker.landlord_bottom_cards) < 3 and len(btm) == 3 and "?" not in btm:
-                                self.tracker.landlord_bottom_cards = tuple(btm)
+                            self.tracker.resolve_bottom(cur_game_role, (), self.recognizer.recognize_landlord_bottom_cards(small))
                             self.tracker.update([], l_c, r_c, new_turn=True)
                             _po_role = cur_game_role if cur_game_role in ("landlord", "landlord_up", "landlord_down") else self.recognizer.detect_role(small)
                             if cur_game_role == "unknown" and _po_role in ("landlord", "landlord_up", "landlord_down"):
@@ -6607,9 +6945,10 @@ class AutoPlayBot:
                             _, hcx, hcy = hl_pop
                             now_t = time.perf_counter()
                             if self.auto_click and (now_t - last_nav_tap_t) >= 2.0:
-                                self.adb.tap_norm(hcx, hcy, jitter=4)
-                                print(f"[{time.strftime('%H:%M:%S')}] [自动导航] 检测到「呵护双眼」休息提醒弹窗 -> 自动点击「确定」")
                                 last_nav_tap_t = now_t
+                                if not navigation.tap("health", hcx, hcy, "检测到「呵护双眼」休息提醒弹窗 -> 点击「确定」", jitter=4):
+                                    time.sleep(1.0)
+                                    continue
                                 if self.auto_continue:
                                     for _ in range(7):
                                         if _stop_requested:
@@ -6618,8 +6957,8 @@ class AutoPlayBot:
                                     _fg_after = self.adb.is_package_foreground("com.tencent.tmgp.sgame") if (not _stop_requested) else None
                                     if (not _stop_requested) and (_fg_after is False):
                                         health_guard.reset()
+                                        archive_unsettled("重启或健康保护")
                                         self.tracker.reset()
-                                        cur_game_role = "unknown"
                                         in_bidding_window = False
                                         pending_settle_label = None
                                         pending_nav_id = None
@@ -6675,6 +7014,12 @@ class AutoPlayBot:
                                                 cur_game_role = observed_roles.pop()
                                                 print(f"[结算身份] 从本局已确认出牌恢复 {cur_game_role}")
                                         res_wl = self.recognizer.detect_settlement_result(small, s_label)
+                                        if pending_final:
+                                            write_review("pending_final.jsonl", dict(
+                                                role=cur_game_role, pending_final=pending_final,
+                                                result=res_wl, confirmed=False))
+                                            print("[尾手待核] 已识别结算，动作仍未确认，单独留档")
+                                            pending_final = None
                                         cur_game_bombs = max(cur_game_bombs, getattr(self.tracker, "bomb_num", 0))
                                         stat_line = self._record_match_result(res_wl, cur_game_role, cur_bid_score, s_label, bombs=cur_game_bombs, endgame=cur_game_endgame, my_bombs=cur_game_my_bombs)
                                         if res_wl == "lose":
@@ -6716,8 +7061,9 @@ class AutoPlayBot:
                                             print(f"[{time.strftime('%H:%M:%S')}] [YOLO采集] 已达上限 ({self.yolo_labeler.total_clean}/{self.yolo_labeler.max_images} 张)，本局已结束，自动停止续局并退出挂机！")
                                             return
                                         self.tracker.reset()
-                                        self.adb.tap_roi_center(s_roi)
-                                        print(f"[{time.strftime('%H:%M:%S')}] 检测到{s_label} -> 自动点击继续下一局\n")
+                                        if navigation.tap("settlement", (s_roi[0]+s_roi[2])/2, (s_roi[1]+s_roi[3])/2,
+                                                          f"检测到{s_label} -> 继续下一局", roi=s_roi):
+                                            print(f"[{time.strftime('%H:%M:%S')}] 检测到{s_label} -> 自动点击继续下一局")
                                         last_settle_tap_t = now_t
                                         pending_settle_label = None
                                         time.sleep(1.0)
@@ -6743,8 +7089,9 @@ class AutoPlayBot:
                                 if nav_id in ("qq_qr_login", "login_choose"):
                                     in_bidding_window = False
                                 if nav_id == "qq_qr_login":
+                                    consecutive_qr = last_qr_seen_t > 0 and now_t - last_qr_seen_t <= 3.0
                                     last_qr_seen_t = now_t
-                                    if (now_t - last_qr_alert_t) >= 180.0:
+                                    if consecutive_qr and (now_t - last_qr_alert_t) >= 180.0:
                                         last_qr_alert_t = now_t
                                         print(f"[{time.strftime('%H:%M:%S')}] [登录过期告警] 检测到 QQ 扫码授权页，请打开手机网页看板「实时画面」扫码登录！")
                                     pending_nav_id = None
@@ -6790,9 +7137,10 @@ class AutoPlayBot:
                                     lobby_match_streak = 0
                                 if (now_t - last_nav_tap_t) >= nav_cd:
                                     if pending_nav_id == nav_id:
+                                        # 只有此前成功发送且等待冷却、复核两帧仍停在同一页面，才触发熔断。
                                         if nav_id == "main_lobby_swap":
-                                            swap_streak += 1
                                             if swap_streak >= 4:
+                                                navigation.incident("swap", img, cap_source)
                                                 swap_breaker_until_t = now_t + 60.0
                                                 swap_streak = 0
                                                 print(f"[{time.strftime('%H:%M:%S')}] [自动导航熔断] 主大厅切换已连续触发 4 次，暂停切换 60 秒防止活锁")
@@ -6800,8 +7148,8 @@ class AutoPlayBot:
                                                 time.sleep(interval)
                                                 continue
                                         elif nav_id == "ddz_lobby":
-                                            lobby_match_streak += 1
                                             if lobby_match_streak >= 6:
+                                                navigation.incident("match", img, cap_source)
                                                 lobby_match_streak = 0
                                                 lobby_breaker_count += 1
                                                 pending_nav_id = None
@@ -6810,8 +7158,8 @@ class AutoPlayBot:
                                                     lobby_breaker_count = 0
                                                     lobby_breaker_until_t = 0.0
                                                     print(f"[{time.strftime('%H:%M:%S')}] [自动导航熔断] 斗地主大厅「开始匹配」已连续触发 2 轮熔断，强退并重启王者荣耀恢复挂机...")
+                                                    archive_unsettled("重启或健康保护")
                                                     self.tracker.reset()
-                                                    cur_game_role = "unknown"
                                                     in_bidding_window = False
                                                     pending_settle_label = None
                                                     self.adb.reconnect()
@@ -6828,10 +7176,18 @@ class AutoPlayBot:
                                                 self.adb.send_keyevent(4)
                                                 time.sleep(2.0)
                                                 continue
-                                        self.adb.tap_norm(ncx, ncy, jitter=3)
-                                        print(f"[{time.strftime('%H:%M:%S')}] [自动导航] {nav_desc}")
-                                        last_nav_tap_t = now_t
+                                        sent = navigation.tap(nav_id, ncx, ncy, nav_desc)
+                                        last_nav_tap_t = time.perf_counter()
                                         pending_nav_id = None
+                                        if not sent:
+                                            if navigation.failures == 3:
+                                                navigation.incident("adb", img, cap_source)
+                                            time.sleep(min(10.0, 1.5 * navigation.failures))
+                                            continue
+                                        if nav_id == "ddz_lobby":
+                                            lobby_match_streak += 1
+                                        elif nav_id == "main_lobby_swap":
+                                            swap_streak += 1
                                         time.sleep(1.5)
                                         continue
                                     else:
@@ -6873,7 +7229,8 @@ class AutoPlayBot:
                     # 刚轮到自己出牌：精确识别一次并给出/执行最高胜率决策
                     last_game_activity_t = time.perf_counter()
                     idle_restart_count = 0
-                    lobby_match_streak = 0
+                    lobby_breaker_count = lobby_match_streak = swap_streak = 0
+                    pending_nav_id = None
                     _hg_st = health_guard.on_game_started()
                     if _hg_st:
                         print(f"[{time.strftime('%H:%M:%S')}] {_hg_st}")
@@ -6934,7 +7291,11 @@ class AutoPlayBot:
                     bombs = [r for r in RANK_ORDER[:13] if self.last_outside.get(r, 0) == 4]
                     bomb_str = (" | 潜在炸弹:" + ",".join(bombs)) if bombs else ""
                     btm_str = (" | 地主底牌:" + " ".join(self.last_bottom_cards)) if self.last_bottom_cards else ""
-                    outside_summary = f"对手剩牌(左{self.last_opp_counts[0]}/右{self.last_opp_counts[1]}) | {self.last_counter_source}[{key_str or '无'}]{btm_str}{bomb_str}"
+                    is_unresolved = rival_move is not None and rival_move.move_type == "unknown"
+                    display_counts = self._unresolved_counts if is_unresolved else self.last_opp_counts
+                    dl, dr = ("?" if n is None else str(n) for n in display_counts)
+                    counter_text = "记牌器未读" if self.last_counter_source == "本帧未读" else f"{self.last_counter_source}[{key_str or '无'}]"
+                    outside_summary = f"对手剩牌(左{dl}/右{dr}) | {counter_text}{btm_str}{bomb_str}"
 
                     if cur_game_role in ("landlord", "landlord_up", "landlord_down"):
                         _play_role = cur_game_role
@@ -6966,8 +7327,10 @@ class AutoPlayBot:
                         else:
                             recog_fail_streak = 0
                             print(f"  >>> 准备出牌: {best_move.display()}\n")
+                            self._final_deferred = False
                             _exec_ok = self.execute_move(best_move, detected_cards, is_lead=(rival_move is None), cur_img=small)
                             if _exec_ok:
+                                pending_final = None
                                 print(f"  >>> 自动执行出牌: {best_move.display()}")
                                 print(f"  >>> [余牌确认] 剩余 {len(hand_ranks) - len(best_move.cards)} 张")
                                 cur_game_trace.append({
@@ -6997,6 +7360,13 @@ class AutoPlayBot:
                                     time.sleep(2.0)
                             else:
                                 self.tracker._turn_hand = None
+                                if self._final_deferred:
+                                    pending_final = dict(t=time.strftime("%H:%M:%S"), hand=list(hand_ranks),
+                                                         chosen=best_move.display(), rival=rival_str)
+                                    print("[尾手待核] 牌桌已消失，等待结算，不补点")
+                                    turn_handled = True
+                                    time.sleep(interval)
+                                    continue
                                 print(f"[{time.strftime('%H:%M:%S')}] [出牌跳过] 未确认执行结果，等待下一帧重检")
                                 time.sleep(0.4)
                                 continue
@@ -7023,6 +7393,7 @@ class AutoPlayBot:
         except KeyboardInterrupt:
             print("\n已手动停止自动出牌程序。")
         finally:
+            archive_unsettled("助手退出")
             if os.name == "nt":
                 try:
                     import ctypes as _ct

@@ -14,7 +14,7 @@ r"""
      并保存 models/platt_calib.json；后续攒够 200~300 局真人日志时，可用
      --from-live-log 一键做二次真机校准。
 
-用法（PowerShell，在 G:\DOUDIZHU\geminiddiz 目录下）：
+用法（PowerShell，在 <项目目录> 目录下）：
   python calibrate_platt.py --models .\models --games 1200
 """
 
@@ -484,7 +484,7 @@ def load_live_records(jsonl_path: Path) -> List[Tuple[int, str, float, int]]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="WP+ResNet 10:90 真实胜率 Platt Scaling 标定脚本")
-    parser.add_argument("--models", type=str, default=r"G:\DOUDIZHU\geminiddiz\models", help="models 目录路径")
+    parser.add_argument("--models", type=str, default=r".\models", help="models 目录路径")
     parser.add_argument("--games", type=int, default=1200, help="自博弈对局数（建议 1000~2000）")
     parser.add_argument("--resnet-weight", type=float, default=0.90, help="ResNet 融合权重（默认 0.90）")
     parser.add_argument("--seed", type=int, default=20261204, help="随机种子")

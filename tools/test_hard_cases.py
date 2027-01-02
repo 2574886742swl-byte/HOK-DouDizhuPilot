@@ -11,7 +11,7 @@ YOLO11n 疑难集实测对比脚本 (test_hard_cases.py)
   并自动把 YOLO 画框效果图输出到 yolo_dataset\hard_cases_vis\ 方便肉眼抽检。
 
 用法（PowerShell）：
-  cd G:\DOUDIZHU\geminiddiz
+  cd <项目目录>
   python test_hard_cases.py
 """
 
