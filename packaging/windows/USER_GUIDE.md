@@ -10,4 +10,4 @@ Windows 端连接 MuMu 模拟器，需要用户自行获得官方 [Android SDK P
 
 本机已验证缺 VC 组件模拟、CPU/Auto/GPU 未装检查、Tkinter GUI、WP/ResNet 3+3 权重、叫牌模型和 YOLO 离线推理及三个工作脚本；未在另外一台全新 Windows 完整测试，未执行联机游戏操作、GPU 实机安装或训练。训练需要用户有授权的图片；OCR/ONNX Runtime 为可选依赖，叫牌使用 OpenCV DNN。
 
-[对应源码](https://github.com/2574886742swl-byte/HOK-DouDizhuPilot/tree/windows-v65.32) · [许可](support/LICENSE) · [第三方声明](support/THIRD_PARTY_NOTICES.md) · [运行时来源](support/RUNTIME_NOTICES.md)
+[对应源码](https://github.com/FrostCurrent/HOK-DouDizhuPilot/tree/windows-v65.32) · [许可](support/LICENSE) · [第三方声明](support/THIRD_PARTY_NOTICES.md) · [运行时来源](support/RUNTIME_NOTICES.md)
