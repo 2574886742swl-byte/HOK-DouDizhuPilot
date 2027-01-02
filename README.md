@@ -8,8 +8,8 @@
 
 | 版本 | 运行方式 | 下载与源码 |
 | --- | --- | --- |
-| **Windows v65.32** | Windows 电脑 + MuMu 模拟器 | **[下载 Windows CPU 免安装 ZIP](https://github.com/2574886742swl-byte/HOK-DouDizhuPilot/releases/download/windows-v65.32/HOK-DouDizhuPilot-Windows-CPU-v65.32.zip)** · [源码 ZIP](https://github.com/2574886742swl-byte/HOK-DouDizhuPilot/archive/refs/heads/main.zip) |
-| **Android 2.5.0** | Android 8.0+（ARM64 / ARMv7）手机独立运行 | **[下载 Android APK](https://github.com/2574886742swl-byte/HOK-DouDizhuPilot/releases/download/android-v2.5.0/HOK-DouDizhuPilot-Android-2.5.0.apk)** · [源码与构建指南](android/README.md) |
+| **Windows v65.32** | Windows 电脑 + MuMu 模拟器 | **[下载 Windows CPU 免安装 ZIP](https://github.com/FrostCurrent/HOK-DouDizhuPilot/releases/download/windows-v65.32/HOK-DouDizhuPilot-Windows-CPU-v65.32.zip)** · [源码 ZIP](https://github.com/FrostCurrent/HOK-DouDizhuPilot/archive/refs/heads/main.zip) |
+| **Android 2.5.0** | Android 8.0+（ARM64 / ARMv7）手机独立运行 | **[下载 Android APK](https://github.com/FrostCurrent/HOK-DouDizhuPilot/releases/download/android-v2.5.0/HOK-DouDizhuPilot-Android-2.5.0.apk)** · [源码与构建指南](android/README.md) |
 
 > 本项目与腾讯及王者荣耀官方无隶属关系。项目含可选自动操作功能，建议仅用于受控环境中的学习、算法测试和复盘。正式联机对局中的辅助识别和自动操作可能违反[腾讯游戏许可及服务协议](https://game.qq.com/contract.shtml)，并导致账号处罚。AI 输出不保证胜率。
 
